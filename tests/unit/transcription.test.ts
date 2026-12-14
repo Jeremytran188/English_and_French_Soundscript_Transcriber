@@ -71,6 +71,19 @@ describe("transcript merge and exports", () => {
     expect(segments.map(({ text, review }) => [text, review])).toEqual([["Édition", true], ["Bonsoir et bienvenue", true]]);
   });
 
+  it.each([
+    ["Let's try again.", "Try again. This time slowly."],
+    ["We can stop here.", "We can stop here."],
+  ])("keeps both sentences at a join when their timing only partly overlaps", (before, after) => {
+    const [left, right] = planChunks(350);
+    const first = done(left, [{ start: 298.2, end: 300.1, text: before }]);
+    const second = done(right, [{ start: 1.6, end: 3.8, text: after }]);
+    expect(mergeTranscript([first, second], 350).map(({ text, review }) => ({ text, review }))).toEqual([
+      { text: before, review: true },
+      { text: after, review: true },
+    ]);
+  });
+
   it("exports Unicode edits, long timestamps, non-overlapping cues, and missing ranges", () => {
     const data = {
       durationSeconds: 3820,

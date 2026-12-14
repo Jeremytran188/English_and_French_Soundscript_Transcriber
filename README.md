@@ -1,6 +1,6 @@
 # Soundscript
 
-Soundscript transcribes English and French MP3 recordings using Groq Whisper Large v3 Turbo. Upload or drop an MP3, select its spoken language, and supply your own Groq API key. Edit the timestamped transcript, play from a segment, copy text, or download TXT, SRT, VTT, and JSON. Copy and TXT support optional timestamps.
+Soundscript transcribes English and French MP3 recordings using Groq Whisper Large v3. Upload or drop an MP3, select its spoken language, and supply your own Groq API key. Edit the timestamped transcript, play from a segment, copy text, or download TXT, SRT, VTT, and JSON. Copy and TXT support optional timestamps.
 
 ## Local setup
 
@@ -17,7 +17,7 @@ Open `http://localhost:3000`. Create a key in the [Groq console](https://console
 
 - The browser accepts MP3s up to 100 MB. It sends files up to five minutes and 4,000,000 bytes as MP3. It prepares larger or longer recordings in a single browser worker as 16 kHz mono FLAC. Five-minute core ranges extend two seconds on each side of internal boundaries. Oversize FLAC parts are bisected before upload.
 - The app processes one part at a time. Completion percentage measures the duration of successfully transcribed core ranges. Pause lets the current request finish. Cancel stops work in the tab. Groq may continue or count requests it already received. Retry uses the original part and keeps completed text and edits.
-- The app estimates usage for the current tab, including overlap, retries, and the ten-second minimum billed audio duration per request. Groq lists 20 requests per minute, 2,000 per day, 7,200 audio seconds per hour, and 28,800 per day for Whisper Large v3 Turbo on the Free Plan. Groq enforces limits across the organization. A rate-limited job waits for an explicit resume and honors a known retry time. See [Groq speech-to-text limits](https://console.groq.com/docs/speech-to-text) and [Groq organization limits](https://console.groq.com/docs/rate-limits).
+- The app estimates usage for the current tab, including overlap, retries, and the ten-second minimum billed audio duration per request. Groq lists 20 requests per minute, 2,000 per day, 7,200 audio seconds per hour, and 28,800 per day for Whisper Large v3 on the Free Plan. Groq enforces limits across the organization. A rate-limited job waits for an explicit resume and honors a known retry time. See [Groq speech-to-text limits](https://console.groq.com/docs/speech-to-text) and [Groq organization limits](https://console.groq.com/docs/rate-limits).
 - Auto detects language per part. Choose English or French when the recording uses one known language. Recordings that switch languages within a part can produce inconsistent results. Review flagged joins, quiet or noisy sections, and ranges omitted from partial exports.
 
 ## Privacy

@@ -2,24 +2,19 @@ import type { Chunk, MissingRange, TranscriptSegment } from "@/types/transcripti
 
 type Candidate = TranscriptSegment & { owned: boolean; edited: boolean; removed?: boolean };
 
-function words(text: string) {
-  return Array.from(text.matchAll(/[\p{L}\p{N}\p{M}]+/gu), (match) => ({
-    value: match[0].normalize("NFKC").toLowerCase(),
-    end: match.index + match[0].length,
-  }));
+function normalizedText(text: string) {
+  return text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu)?.join(" ");
 }
 
 function compareBoundary(left: Candidate, right: Candidate, start: number, end: number) {
   if (left.removed || right.removed) return;
-  const span = (segment: Candidate) => Math.min(end, segment.end) - Math.max(start, segment.start);
-  const intersection = Math.min(end, left.end, right.end) - Math.max(start, left.start, right.start);
-  if (intersection <= 0) return;
+  const sharedStart = Math.max(left.start, right.start);
+  const sharedEnd = Math.min(left.end, right.end);
+  if (Math.min(end, sharedEnd) <= Math.max(start, sharedStart)) return;
 
-  const leftWords = words(left.text);
-  const rightWords = words(right.text);
-  const same = leftWords.length > 0 && leftWords.length === rightWords.length
-    && leftWords.every((word, index) => word.value === rightWords[index].value);
-  if (same && intersection >= Math.min(span(left), span(right)) * (leftWords.length === 1 ? 0.8 : 0.5)
+  const text = normalizedText(left.text);
+  const longest = Math.max(left.end - left.start, right.end - right.start);
+  if (text && text === normalizedText(right.text) && sharedEnd - sharedStart >= longest * 0.8
     && !(left.edited && right.edited)) {
     const keepRight = right.edited || (!left.edited && right.owned && !left.owned);
     const preferred = keepRight ? right : left;
@@ -29,25 +24,6 @@ function compareBoundary(left: Candidate, right: Candidate, start: number, end: 
     return;
   }
 
-  if (!left.edited && !right.edited && intersection >= 0.35) {
-    const maxMatch = Math.min(leftWords.length, rightWords.length);
-    for (let count = maxMatch; count >= 2; count -= 1) {
-      const suffix = leftWords.slice(-count);
-      if (!suffix.every((word, index) => word.value === rightWords[index].value)) continue;
-      if (count === rightWords.length && !right.owned) {
-        right.removed = true;
-        return;
-      }
-      if (count === leftWords.length && !left.owned) {
-        left.removed = true;
-        return;
-      }
-      if (count < rightWords.length) {
-        right.text = right.text.slice(rightWords[count - 1].end).replace(/^[\s,.;:!?…–—-]+/u, "");
-      }
-      break;
-    }
-  }
   left.review = true;
   right.review = true;
 }

@@ -52,7 +52,7 @@ describe("transcription route", () => {
       apiKey: key, baseURL: "https://api.groq.com", maxRetries: 0, timeout: 45_000, logLevel: "off",
     }));
     const [args, options] = mocks.create.mock.calls[0];
-    expect(args).toMatchObject({ model: "whisper-large-v3-turbo", response_format: "verbose_json", timestamp_granularities: ["segment"] });
+    expect(args).toMatchObject({ model: "whisper-large-v3", response_format: "verbose_json", timestamp_granularities: ["segment"] });
     expect(args).not.toHaveProperty("language");
     expect(args.file.name).toBe("audio.mp3");
     expect(options.signal).toBeInstanceOf(AbortSignal);

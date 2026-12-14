@@ -1,5 +1,5 @@
 import Groq from "groq-sdk";
-import { MODEL, normalizeProviderResult } from "@/lib/transcription/validation";
+import { MODEL, MODEL_NAME, normalizeProviderResult } from "@/lib/transcription/validation";
 import { parseRetryAfter } from "@/lib/transcription/retry";
 import type { Language } from "@/types/transcription";
 
@@ -48,7 +48,7 @@ export async function transcribeWithGroq(
         case 401:
           return apiError("INVALID_KEY", "Groq rejected the API key. Check or replace it, then retry.", 401);
         case 403:
-          return apiError("KEY_FORBIDDEN", "This Groq key cannot use Whisper Large v3 Turbo. Check its permissions.", 403);
+          return apiError("KEY_FORBIDDEN", `This Groq key cannot use ${MODEL_NAME}. Check its permissions.`, 403);
         case 408:
         case 504:
           return apiError("TIMEOUT", "Groq took too long to respond.", 408);

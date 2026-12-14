@@ -10,7 +10,7 @@ import { TARGET_SECONDS } from "@/lib/audio/chunking";
 import type { createAudioProcessor } from "@/lib/audio/ffmpeg";
 import { clockTime } from "@/lib/export/transcript";
 import { mergeTranscript, missingRanges } from "@/lib/transcription/merge";
-import { languageSchema, MAX_KEY_LENGTH, validateSource } from "@/lib/transcription/validation";
+import { languageSchema, MAX_KEY_LENGTH, MODEL_NAME, validateSource } from "@/lib/transcription/validation";
 import { useTranscriptionJob } from "@/hooks/use-transcription-job";
 import type { Language } from "@/types/transcription";
 
@@ -237,7 +237,7 @@ export function TranscriptionWorkspace() {
           <div><ShieldCheck size={16} /><p>Audio goes to Groq through the hosting server. Only upload recordings you have permission to process.
             Keep this tab open while transcribing.</p></div>
           <div className="session-usage">
-            <span>Whisper Large v3 Turbo</span>
+            <span>{MODEL_NAME}</span>
             {job.usage.requests > 0 && <span title="Estimated audio usage for this tab, including overlap and retries">
               {job.usage.requests} {job.usage.requests === 1 ? "request" : "requests"} · ~{clockTime(job.usage.audioSeconds)} audio
             </span>}

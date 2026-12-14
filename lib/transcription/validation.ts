@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Segment } from "@/types/transcription";
 
-export const MODEL = "whisper-large-v3-turbo";
+export const MODEL = "whisper-large-v3";
+export const MODEL_NAME = "Whisper Large v3";
 export const MAX_CHUNK_BYTES = 4_000_000;
 export const MAX_BODY_BYTES = 4_200_000;
 export const MAX_SOURCE_BYTES = 100_000_000;
