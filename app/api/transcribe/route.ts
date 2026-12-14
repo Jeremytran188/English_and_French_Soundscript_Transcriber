@@ -1,4 +1,7 @@
-import { apiError, transcribeWithGroq } from "@/lib/server/groq";
+import { transcribeWithGroq } from "@/lib/server/groq";
+import { transcribeWithElevenLabs } from "@/lib/server/elevenlabs";
+import { apiError } from "@/lib/server/transcription-response";
+import { providers } from "@/lib/transcription/providers";
 import { formFields, hasAudioSignature, MAX_BODY_BYTES, MAX_CHUNK_BYTES, MAX_KEY_LENGTH } from "@/lib/transcription/validation";
 
 export const runtime = "nodejs";
@@ -54,24 +57,31 @@ export async function POST(request: Request) {
     return apiError("ORIGIN_FORBIDDEN", "Open the transcription workspace to send audio.", 403);
   }
 
-  const key = request.headers.get("x-groq-api-key")?.trim();
-  if (!key || key.length > MAX_KEY_LENGTH || !/^[!-~]+$/.test(key)) {
-    return apiError("KEY_REQUIRED", "Enter a valid Groq API key.", 400);
+  function readKey(header: string) {
+    const key = request.headers.get(header)?.trim();
+    return key && key.length <= MAX_KEY_LENGTH && /^[!-~]+$/.test(key) ? key : null;
   }
+  const keys = { groq: readKey(providers.groq.keyHeader), elevenlabs: readKey(providers.elevenlabs.keyHeader) };
+  if (!keys.groq && !keys.elevenlabs) return apiError("KEY_REQUIRED", "Enter a valid API key for the selected model.", 400);
   const form = await readForm(request);
   if (form instanceof Response) return form;
 
-  const allowed = ["file", "language", "chunkId", "prompt"];
+  const allowed = ["file", "language", "provider", "chunkId", "prompt"];
   if ([...form.keys()].some((name) => !allowed.includes(name) || form.getAll(name).length !== 1)) {
     return apiError("INVALID_INPUT", "The upload contains unexpected fields.", 400);
   }
   const file = form.get("file");
   const fields = formFields.safeParse({
-    language: form.get("language"), chunkId: form.get("chunkId"), prompt: form.get("prompt") ?? undefined,
+    language: form.get("language"), provider: form.get("provider") ?? undefined,
+    chunkId: form.get("chunkId"), prompt: form.get("prompt") ?? undefined,
   });
   if (!fields.success || !(file instanceof File) || !file.size) {
     return apiError("INVALID_INPUT", "Provide a non-empty audio file, a language and a valid part ID.", 400);
   }
+  const { provider } = fields.data;
+  const key = keys[provider];
+  if (!key) return apiError("KEY_REQUIRED", `Enter a valid ${providers[provider].name} API key.`, 400);
+  if (provider === "elevenlabs" && fields.data.prompt) return apiError("INVALID_INPUT", "Transcription prompts are available for Groq.", 400);
   if (file.size > MAX_CHUNK_BYTES) return apiError("FILE_TOO_LARGE", "Each audio part must be 4 MB or smaller.", 413);
 
   const suffix = file.name.toLowerCase().split(".").pop();
@@ -81,5 +91,7 @@ export async function POST(request: Request) {
 
   // The original filename stays in the browser.
   const upload = new File([file], `audio.${suffix}`, { type: suffix === "mp3" ? "audio/mpeg" : "audio/flac" });
-  return transcribeWithGroq(upload, fields.data, key, request.signal);
+  return provider === "elevenlabs"
+    ? transcribeWithElevenLabs(upload, fields.data, key, request.signal)
+    : transcribeWithGroq(upload, fields.data, key, request.signal);
 }

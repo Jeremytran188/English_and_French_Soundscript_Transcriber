@@ -1,16 +1,16 @@
 import { z } from "zod";
 import type { Segment } from "@/types/transcription";
 
-export const MODEL = "whisper-large-v3";
-export const MODEL_NAME = "Whisper Large v3";
 export const MAX_CHUNK_BYTES = 4_000_000;
 export const MAX_BODY_BYTES = 4_200_000;
 export const MAX_SOURCE_BYTES = 100_000_000;
 export const MAX_KEY_LENGTH = 512;
 
 export const languageSchema = z.enum(["auto", "en", "fr"]);
+export const transcriptionProviderSchema = z.enum(["groq", "elevenlabs"]);
 export const formFields = z.object({
   language: languageSchema,
+  provider: transcriptionProviderSchema.default("groq"),
   chunkId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
   prompt: z.string().trim().max(600).optional(),
 });

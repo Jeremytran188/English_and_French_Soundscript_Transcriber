@@ -86,6 +86,31 @@ test("waits on a rate limit and resumes a silent result", async ({ page }) => {
   expect(requests).toBe(2);
 });
 
+test("selects Scribe v3 and submits only the ElevenLabs credential", async ({ page }) => {
+  await page.goto("/");
+  await upload(page, 2);
+  const model = page.getByLabel("Transcription model");
+  await model.selectOption("elevenlabs");
+  const scribeKey = "sk_playwright_fixture";
+  const field = page.getByLabel("ElevenLabs API key", { exact: true });
+  const start = page.getByRole("button", { name: "Start transcription" });
+  await expect(field).toHaveValue("");
+  await expect(start).toBeDisabled();
+  await field.fill(scribeKey);
+  await page.route(api, async (route) => {
+    const request = route.request();
+    expect(request.headers()["x-elevenlabs-api-key"]).toBe(scribeKey);
+    expect(request.headers()["x-groq-api-key"]).toBeUndefined();
+    expect(request.postData()).toContain('name="provider"\r\n\r\nelevenlabs');
+    await mockTranscript(route);
+  });
+  await start.click();
+  await expect(page.getByText("Complete", { exact: true })).toBeVisible();
+  await expect(page.getByText("Scribe v3", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Segment 1 text")).toHaveValue("Bonjour à tous.");
+  await expect(model).toBeDisabled();
+});
+
 test("validates bad input, stops after an authentication error, and retries with a replaced key", async ({ page }) => {
   await page.goto("/");
   const wrongKey = "gsk_invalid_fixture";

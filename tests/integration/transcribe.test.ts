@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Groq from "groq-sdk";
 import { POST } from "@/app/api/transcribe/route";
 import { silentMp3 } from "../fixtures/synthetic-mp3";
@@ -19,6 +19,7 @@ vi.mock("groq-sdk", async (importOriginal) => {
 
 const host = "http://localhost:3100";
 const key = "gsk_unit_test";
+const scribeKey = "sk_scribe_test";
 
 function form() {
   const body = new FormData();
@@ -39,6 +40,8 @@ beforeEach(() => {
     segments: [{ start: 0, end: 2, text: "Bonjour !", privatePayload: "discard me" }],
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("transcription route", () => {
   it("uses a request-scoped key and returns only normalized fields", async () => {
@@ -119,5 +122,77 @@ describe("transcription route", () => {
     expect((await POST(request())).status).toBe(408);
     mocks.create.mockResolvedValueOnce({ text: "Transcript without timestamps" });
     expect((await POST(request())).status).toBe(502);
+  });
+});
+
+describe("Scribe v3 route", () => {
+  function scribeRequest(headers: HeadersInit = { "x-elevenlabs-api-key": scribeKey }) {
+    const body = form();
+    body.set("provider", "elevenlabs");
+    body.set("file", new File([silentMp3(36)], "recording.mp3"));
+    return request(body, headers);
+  }
+
+  it("sends the selected model and key to ElevenLabs and retains speech in the middle of the recording", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      text: "Bonjour. Euh, écoutez bien. À bientôt !",
+      language_code: "fra",
+      words: [
+        { type: "word", text: "Bonjour.", start: 0.1, end: 1 },
+        { type: "spacing", text: " ", start: null, end: null },
+        { type: "word", text: "Euh,", start: 5, end: 5.4 },
+        { type: "spacing", text: " " },
+        { type: "word", text: "écoutez", start: 5.4, end: 5.9 },
+        { type: "spacing", text: " " },
+        { type: "word", text: "bien.", start: 5.9, end: 6.3 },
+        { type: "word", text: "À bientôt !", start: 30, end: 31 },
+      ],
+    }));
+    const response = await POST(scribeRequest({ "x-groq-api-key": key, "x-elevenlabs-api-key": scribeKey }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({
+      chunkId: "part-0001", language: "fr", segments: [
+        { start: 0.1, end: 1, text: "Bonjour." },
+        { start: 5, end: 6.3, text: "Euh, écoutez bien." },
+        { start: 30, end: 31, text: "À bientôt !" },
+      ],
+    });
+    expect(mocks.create).not.toHaveBeenCalled();
+    const [url, init] = upstream.mock.calls[0];
+    expect(url).toBe("https://api.elevenlabs.io/v1/speech-to-text");
+    expect(init?.headers).toEqual({ "xi-api-key": scribeKey });
+    expect(init?.redirect).toBe("error");
+    const data = init?.body as FormData;
+    expect(data.get("model_id")).toBe("scribe_v3");
+    expect(data.get("no_verbatim")).toBe("false");
+    expect(data.get("language_code")).toBeNull();
+    expect((data.get("file") as File).name).toBe("audio.mp3");
+  });
+
+  it("rejects a Groq key on the ElevenLabs path and an ElevenLabs key on the Groq path", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch");
+    expect((await POST(scribeRequest({ "x-groq-api-key": key }))).status).toBe(400);
+    expect((await POST(request(form(), { "x-elevenlabs-api-key": scribeKey }))).status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes exhausted credits from a rejected key and sanitizes provider errors", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      detail: { status: "quota_exceeded", message: scribeKey },
+    }, { status: 401 })).mockResolvedValueOnce(Response.json({
+      detail: { code: "rate_limit_exceeded", message: scribeKey },
+    }, { status: 429, headers: { "Retry-After": "30" } }));
+    const credits = await POST(scribeRequest());
+    expect(credits.status).toBe(402);
+    expect(await credits.json()).toEqual({
+      error: { code: "QUOTA_EXCEEDED", message: "This ElevenLabs account has insufficient transcription credits." },
+    });
+    const limited = await POST(scribeRequest());
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("30");
+    expect(await limited.text()).not.toContain(scribeKey);
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
 });

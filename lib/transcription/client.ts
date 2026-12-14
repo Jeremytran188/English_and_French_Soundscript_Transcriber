@@ -1,4 +1,5 @@
 import { chunkResultSchema, errorSchema } from "@/lib/transcription/validation";
+import { providers, type TranscriptionProvider } from "@/lib/transcription/providers";
 import type { Language } from "@/types/transcription";
 
 export class TranscriptionError extends Error {
@@ -8,18 +9,19 @@ export class TranscriptionError extends Error {
 }
 
 export async function requestTranscription(
-  file: File, language: Language, chunkId: string, key: string, signal: AbortSignal,
+  file: File, language: Language, chunkId: string, provider: TranscriptionProvider, key: string, signal: AbortSignal,
 ) {
   const form = new FormData();
   const suffix = /\.flac$/i.test(file.name) ? "flac" : "mp3";
   form.set("file", file, `audio.${suffix}`);
   form.set("language", language);
   form.set("chunkId", chunkId);
+  form.set("provider", provider);
   let response: Response;
   let data: unknown;
   try {
     response = await fetch("/api/transcribe", {
-      method: "POST", body: form, headers: { "X-Groq-Api-Key": key },
+      method: "POST", body: form, headers: { [providers[provider].keyHeader]: key },
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(55_000)]),
     });
     try {
@@ -30,7 +32,7 @@ export async function requestTranscription(
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof DOMException && error.name === "TimeoutError") {
-      throw new TranscriptionError("The request timed out. Groq may have already counted it.", 408);
+      throw new TranscriptionError(`The request timed out. ${providers[provider].name} may have already counted it.`, 408);
     }
     throw new TranscriptionError("Could not connect. Check your internet connection.", 0);
   }

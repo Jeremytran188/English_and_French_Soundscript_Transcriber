@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { canSendOriginal, planChunks, splitChunk } from "@/lib/audio/chunking";
 import type { createAudioProcessor } from "@/lib/audio/ffmpeg";
 import { requestTranscription, TranscriptionError } from "@/lib/transcription/client";
+import { providers, type TranscriptionProvider } from "@/lib/transcription/providers";
 import { abortableDelay, billedAudio, isRetryable, localQuotaWait, MAX_AUTO_RETRIES, retryDelay, type Usage } from "@/lib/transcription/retry";
 import { MAX_CHUNK_BYTES } from "@/lib/transcription/validation";
 import type { Chunk, ChunkWindow, JobStatus, Language } from "@/types/transcription";
@@ -12,6 +13,7 @@ type Job = {
   source: File;
   duration: number;
   language: Language;
+  provider: TranscriptionProvider;
   chunks: Chunk[];
   prepared: Set<string>;
 };
@@ -33,8 +35,11 @@ const encodingError = "The browser could not prepare this part. Try desktop Chro
 export function useTranscriptionJob() {
   const jobRef = useRef<Job | null>(null);
   const active = useRef<Run | null>(null);
-  const history = useRef<Usage[]>([]);
-  const [usage, setUsage] = useState({ requests: 0, audioSeconds: 0 });
+  const groqHistory = useRef<Usage[]>([]);
+  const [usage, setUsage] = useState({
+    groq: { requests: 0, audioSeconds: 0 },
+    elevenlabs: { requests: 0, audioSeconds: 0 },
+  });
   const [view, setView] = useState<View>(emptyView);
 
   useEffect(() => () => {
@@ -65,8 +70,8 @@ export function useTranscriptionJob() {
     const job = jobRef.current;
     if (job) {
       job.chunks = job.chunks.map((chunk) => chunk.status === "processing" ? { ...chunk, status: "pending" } : chunk);
+      publish("cancelled", `Cancelled. ${providers[job.provider].name} may still process or count a request it already received.`);
     }
-    publish("cancelled", "Cancelled. Groq may still process or count a request it already received.");
   }
 
   function reset() {
@@ -173,24 +178,32 @@ export function useTranscriptionJob() {
         job.prepared.add(id);
         let attempts = chunk.attempts;
         let retries = 0;
-        const seconds = billedAudio(chunk.endOffset - chunk.startOffset);
+        const duration = chunk.endOffset - chunk.startOffset;
+        const seconds = job.provider === "groq" ? billedAudio(duration) : Math.ceil(duration);
         while (true) {
           await waitForResume();
-          const now = Date.now();
-          history.current = history.current.filter((request) => now - request.time < 86_400_000);
-          const wait = localQuotaWait(history.current, seconds, now);
-          if (wait > 0) {
-            limit("This tab reached its estimated Free Plan limit. Resume after the displayed wait.", now + wait);
-            continue;
+          if (job.provider === "groq") {
+            const now = Date.now();
+            groqHistory.current = groqHistory.current.filter((request) => now - request.time < 86_400_000);
+            const wait = localQuotaWait(groqHistory.current, seconds, now);
+            if (wait > 0) {
+              limit("This tab reached its estimated Groq Free Plan limit. Resume after the displayed wait.", now + wait);
+              continue;
+            }
+            groqHistory.current.push({ time: now, audioSeconds: seconds });
           }
-
-          history.current.push({ time: now, audioSeconds: seconds });
-          setUsage((previous) => ({ requests: previous.requests + 1, audioSeconds: previous.audioSeconds + seconds }));
+          setUsage((previous) => ({
+            ...previous,
+            [job.provider]: {
+              requests: previous[job.provider].requests + 1,
+              audioSeconds: previous[job.provider].audioSeconds + seconds,
+            },
+          }));
           attempts += 1;
           updateChunk(job, id, { status: "processing", attempts });
           publishActive("running");
           try {
-            const result = await requestTranscription(file, job.language, id, key.trim(), signal);
+            const result = await requestTranscription(file, job.language, id, job.provider, key.trim(), signal);
             signal.throwIfAborted();
             updateChunk(job, id, { status: "done", result });
             publishActive("running");
@@ -212,7 +225,7 @@ export function useTranscriptionJob() {
               continue;
             }
             updateChunk(job, id, { status: "failed", error: error.message });
-            shouldStop = error.status === 401 || error.status === 403;
+            shouldStop = error.status === 401 || error.status === 402 || error.status === 403;
             publishActive("running");
             break;
           }
@@ -235,10 +248,10 @@ export function useTranscriptionJob() {
     }
   }
 
-  function start(source: File, duration: number, language: Language, key: string) {
+  function start(source: File, duration: number, language: Language, provider: TranscriptionProvider, key: string) {
     if (active.current || !key.trim()) return;
     const chunks = planChunks(duration).map(pending);
-    const job: Job = { source, duration, language, chunks, prepared: new Set() };
+    const job: Job = { source, duration, language, provider, chunks, prepared: new Set() };
     jobRef.current = job;
     publish(canSendOriginal(source, duration) ? "running" : "preparing");
     void execute(job, chunks.map((chunk) => chunk.id), key);

@@ -10,7 +10,8 @@ import { TARGET_SECONDS } from "@/lib/audio/chunking";
 import type { createAudioProcessor } from "@/lib/audio/ffmpeg";
 import { clockTime } from "@/lib/export/transcript";
 import { mergeTranscript, missingRanges } from "@/lib/transcription/merge";
-import { languageSchema, MAX_KEY_LENGTH, MODEL_NAME, validateSource } from "@/lib/transcription/validation";
+import { languageSchema, MAX_KEY_LENGTH, transcriptionProviderSchema, validateSource } from "@/lib/transcription/validation";
+import { providers, type TranscriptionProvider } from "@/lib/transcription/providers";
 import { useTranscriptionJob } from "@/hooks/use-transcription-job";
 import type { Language } from "@/types/transcription";
 
@@ -26,7 +27,8 @@ function validDuration(seconds: number, file: File) {
 export function TranscriptionWorkspace() {
   const hydrated = useSyncExternalStore(subscribeToHydration, browserSnapshot, serverSnapshot);
   const job = useTranscriptionJob();
-  const [key, setKey] = useState("");
+  const [provider, setProvider] = useState<TranscriptionProvider>("groq");
+  const [keys, setKeys] = useState({ groq: "", elevenlabs: "" });
   const [visible, setVisible] = useState(false);
   const [language, setLanguage] = useState<Language>("auto");
   const [source, setSource] = useState<Source | null>(null);
@@ -41,6 +43,9 @@ export function TranscriptionWorkspace() {
   const active = jobIsActive(job.status);
   const duration = source?.duration ?? 0;
   const ready = Boolean(source?.duration);
+  const selected = providers[provider];
+  const key = keys[provider];
+  const usage = job.usage[provider];
   const keyValid = /^[!-~]+$/.test(key.trim());
   const parts = duration ? Math.ceil(duration / TARGET_SECONDS) : 0;
 
@@ -153,8 +158,8 @@ export function TranscriptionWorkspace() {
             <span className="brand-mark"><AudioLines size={22} strokeWidth={2.25} /></span>
             Soundscript
           </div>
-          <a className="header-link" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">
-            <KeyRound size={15} /> Get a Groq key <ArrowUpRight size={14} />
+          <a className="header-link" href={selected.keysUrl} target="_blank" rel="noreferrer">
+            <KeyRound size={15} /> {selected.name} API keys <ArrowUpRight size={14} />
           </a>
         </div>
       </header>
@@ -184,9 +189,24 @@ export function TranscriptionWorkspace() {
               event.preventDefault();
               if (!source?.duration || !keyValid || active || job.status !== "idle") return;
               setEdits({});
-              job.start(source.file, source.duration, language, key);
+              job.start(source.file, source.duration, language, provider, key);
             }}>
               <div className="settings">
+                <div className="field">
+                  <label htmlFor="transcription-model">Transcription model</label>
+                  <div className="select-wrap">
+                    <select id="transcription-model" value={provider} disabled={!hydrated || job.status !== "idle"}
+                      onChange={(event) => {
+                        setProvider(transcriptionProviderSchema.parse(event.currentTarget.value));
+                        setVisible(false);
+                      }}>
+                      {Object.entries(providers).map(([id, item]) => (
+                        <option key={id} value={id}>{item.modelName} ({item.name})</option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </div>
+                </div>
                 <div className="field">
                   <label htmlFor="language">Source language</label>
                   <div className="select-wrap">
@@ -201,21 +221,27 @@ export function TranscriptionWorkspace() {
                   <p id="language-help" className="sr-only">Choose the language spoken in the recording. The transcript uses the original language.</p>
                 </div>
                 <div className="field">
-                  <label htmlFor="api-key">Groq API key</label>
+                  <label htmlFor="api-key">{selected.name} API key</label>
                   <div className="key-input">
-                    <input id="api-key" name="groq-key" type={visible ? "text" : "password"} autoComplete="off"
-                      autoCapitalize="none" spellCheck={false} maxLength={MAX_KEY_LENGTH} placeholder="gsk_…"
+                    <input key={provider} id="api-key" name={`${provider}-key`} type={visible ? "text" : "password"} autoComplete="off"
+                      autoCapitalize="none" spellCheck={false} maxLength={MAX_KEY_LENGTH} placeholder={provider === "groq" ? "gsk_…" : "sk_…"}
                       value={key} aria-invalid={!!key && !keyValid} aria-describedby="key-help"
-                      onChange={(event) => setKey(event.currentTarget.value)} disabled={!hydrated || active} />
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        setKeys((previous) => ({ ...previous, [provider]: value }));
+                      }} disabled={!hydrated || active} />
                     <Button variant="ghost" className="square-button" aria-label={visible ? "Hide API key" : "Show API key"}
                       title={visible ? "Hide API key" : "Show API key"} disabled={!hydrated} onClick={() => setVisible(!visible)}>
                       {visible ? <EyeOff size={16} /> : <Eye size={16} />}
                     </Button>
                     {key && <Button variant="ghost" className="square-button" aria-label="Clear API key" title="Clear API key"
-                      disabled={active} onClick={() => { setKey(""); setVisible(false); }}><X size={15} /></Button>}
+                      disabled={active} onClick={() => {
+                        setKeys((previous) => ({ ...previous, [provider]: "" }));
+                        setVisible(false);
+                      }}><X size={15} /></Button>}
                   </div>
                   <p id="key-help" className="field-help">{key && !keyValid
-                    ? "Use the key exactly as shown in Groq."
+                    ? `Use the key exactly as shown in ${selected.name}.`
                     : "Held in this tab’s memory and sent with each request."}</p>
                 </div>
               </div>
@@ -234,12 +260,12 @@ export function TranscriptionWorkspace() {
         </div>
 
         <footer className="workspace-footer">
-          <div><ShieldCheck size={16} /><p>Audio goes to Groq through the hosting server. Only upload recordings you have permission to process.
+          <div><ShieldCheck size={16} /><p>Audio goes to {selected.name} through the hosting server. Only upload recordings you have permission to process.
             Keep this tab open while transcribing.</p></div>
           <div className="session-usage">
-            <span>{MODEL_NAME}</span>
-            {job.usage.requests > 0 && <span title="Estimated audio usage for this tab, including overlap and retries">
-              {job.usage.requests} {job.usage.requests === 1 ? "request" : "requests"} · ~{clockTime(job.usage.audioSeconds)} audio
+            <span>{selected.modelName}</span>
+            {usage.requests > 0 && <span title="Estimated audio usage for the selected provider, including overlap and retries">
+              {usage.requests} {usage.requests === 1 ? "request" : "requests"} · ~{clockTime(usage.audioSeconds)} audio
             </span>}
           </div>
         </footer>
